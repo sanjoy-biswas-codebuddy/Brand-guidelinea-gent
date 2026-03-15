@@ -1,0 +1,9 @@
+agno
+openai
+reportlab
+fastapi
+uvicorn
+python-dotenv
+python-multipart
+pypdf
+python-docx
