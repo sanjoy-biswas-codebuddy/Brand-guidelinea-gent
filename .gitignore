@@ -51,3 +51,6 @@ _test_*.py
 
 # PDF outputs (optional - remove if you want to track generated PDFs)
 *.pdf
+
+# Removed Next.js app — ignore leftover folder if Windows locks files
+web/

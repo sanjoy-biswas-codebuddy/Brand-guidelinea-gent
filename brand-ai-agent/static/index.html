@@ -516,14 +516,16 @@
     }
 
     .welcome h2 {
-      font-size: 32px;
-      font-weight: 800;
-      letter-spacing: -.03em;
+      font-family: 'Bebas Neue', sans-serif;
+      font-size: 64px;
+      font-weight: 400;
+      letter-spacing: .02em;
       background: linear-gradient(135deg, var(--text) 0%, var(--primary) 100%);
       -webkit-background-clip: text;
       -webkit-text-fill-color: transparent;
       background-clip: text;
       margin-bottom: 12px;
+      text-transform: uppercase;
     }
 
     .welcome p {
@@ -1435,6 +1437,8 @@
       justify-content: space-between;
       align-items: center;
       padding: 10px 0 0;
+      z-index: 10;
+      position: relative;
     }
 
     .input-hint {
@@ -1697,7 +1701,16 @@
       <!-- ── Input area (Right side) ──────────────────────────────── -->
       <div class="input-wrapper">
         <button class="sidebar-toggle" id="sidebarToggle" onclick="toggleSidebar()" title="Toggle form sidebar">
-          <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon icon-tabler icons-tabler-outline icon-tabler-square-toggle"><path stroke="none" d="M0 0h24v24H0z" fill="none"/><path d="M12 2l0 20" /><path d="M14 20h-8a2 2 0 0 1 -2 -2v-12a2 2 0 0 1 2 -2h8" /><path d="M20 6a2 2 0 0 0 -2 -2" /><path d="M18 20a2 2 0 0 0 2 -2" /><path d="M20 10l0 4" /></svg>
+          <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none"
+            stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"
+            class="icon icon-tabler icons-tabler-outline icon-tabler-square-toggle">
+            <path stroke="none" d="M0 0h24v24H0z" fill="none" />
+            <path d="M12 2l0 20" />
+            <path d="M14 20h-8a2 2 0 0 1 -2 -2v-12a2 2 0 0 1 2 -2h8" />
+            <path d="M20 6a2 2 0 0 0 -2 -2" />
+            <path d="M18 20a2 2 0 0 0 2 -2" />
+            <path d="M20 10l0 4" />
+          </svg>
         </button>
         <form class="input-card" id="brandForm" autocomplete="off">
           <div class="form-fields">
@@ -2304,12 +2317,18 @@
         if (selectedLogo) fd.append('logo', selectedLogo);
         for (const f of selectedFiles) fd.append('files', f);
 
-        const resp = await fetch('/generate-brand', { method: 'POST', body: fd });
+        const resp = await fetch('/generate-brand-legacy', { method: 'POST', body: fd });
         clearInterval(stepInterval);
 
         if (!resp.ok) {
           const err = await resp.json().catch(() => ({ detail: 'Unknown error' }));
-          throw new Error(err.detail || `HTTP ${resp.status}`);
+          let msg;
+          const d = err.detail;
+          if (typeof d === 'string') msg = d;
+          else if (Array.isArray(d)) msg = d.map((e) => e.msg || JSON.stringify(e)).join(' ');
+          else if (d != null && typeof d === 'object') msg = JSON.stringify(d);
+          else msg = `HTTP ${resp.status}`;
+          throw new Error(msg);
         }
         const data = await resp.json();
 

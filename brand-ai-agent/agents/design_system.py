@@ -13,8 +13,9 @@ import re
 from typing import Any
 
 from agno.agent import Agent
-from agno.models.openai import OpenAIResponses
 from pydantic import BaseModel, Field
+
+from agents.openai_config import openai_model
 
 
 class DesignSystemResult(BaseModel):
@@ -110,7 +111,7 @@ def create_design_system_agent(model_id: str) -> Agent:
 
     return Agent(
         name="Design System",
-        model=OpenAIResponses(id=model_id),
+        model=openai_model(model_id),
         instructions=instructions,
         output_schema=DesignSystemResult,
     )

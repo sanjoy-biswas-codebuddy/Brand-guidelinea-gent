@@ -51,15 +51,17 @@ CARD_BG = colors.HexColor("#F3F4F8")
 DIVIDER = colors.HexColor("#E5E7EB")
 WHITE = colors.white
 
-# Wider page size for better layout (custom: 250mm × 279.4mm - wider than Letter)
-# This gives more horizontal space for color swatches and split layouts
-PAGE_W = 250 * mm  # Wider than Letter (215.9mm) but not as wide as A4 landscape (297mm)
-PAGE_H = 279.4 * mm  # Same height as Letter
+# Default: A4 landscape (same mood as HTML/Playwright brand book — wide editorial spread)
+PAGE_W, PAGE_H = landscape(A4)
 MARGIN_L = 18 * mm
 MARGIN_R = 18 * mm
 MARGIN_T = 18 * mm
 MARGIN_B = 20 * mm
-CONTENT_W = PAGE_W - MARGIN_L - MARGIN_R
+# SimpleDocTemplate uses Frame(..., leftPadding=6, ...) by default — flowables must fit the inner box.
+_FRAME_PAD = 6
+_PAGE_INNER_W = PAGE_W - MARGIN_L - MARGIN_R
+CONTENT_W = _PAGE_INNER_W - 2 * _FRAME_PAD
+_FRAME_INNER_H = PAGE_H - MARGIN_T - MARGIN_B - 2 * _FRAME_PAD
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -211,6 +213,11 @@ def _extract_palette_hex(palette: list) -> list[str]:
     return codes
 
 
+def _harmonized_secondary_fallback(primary_hex: str) -> str:
+    """Companion colour when the palette has only one swatch — avoids generic teal (#00CEC9)."""
+    return _lighten_hex(primary_hex, 0.34)
+
+
 def derive_brand_theme(
     palette: list,
     user_primary: str = "",
@@ -225,8 +232,30 @@ def derive_brand_theme(
     # Use user colors only if they're provided (non-empty), otherwise use AI-generated colors from palette
     # The AI palette is generated based on business goal by the design_system agent
     primary = user_primary.strip() if user_primary and user_primary.strip() else (codes[0] if codes else "#6C5CE7")
-    accent = user_secondary.strip() if user_secondary and user_secondary.strip() else (codes[1] if len(codes) >= 2 else "#00CEC9")
+    if user_secondary and user_secondary.strip():
+        accent = user_secondary.strip()
+    elif len(codes) >= 2:
+        accent = codes[1]
+    else:
+        accent = _harmonized_secondary_fallback(primary)
     return BrandTheme(primary_hex=primary, accent_hex=accent)
+
+
+def _primary_label_for_pdf(palette: list, user_primary: str) -> str:
+    """Prefer neutral 'Primary' when the user picked a colour (avoids mismatched AI names like 'Ocean Green')."""
+    if user_primary and user_primary.strip():
+        return "Primary"
+    if palette:
+        return _clean_label(palette[0])
+    return "Primary"
+
+
+def _secondary_label_for_pdf(palette: list, user_secondary: str) -> str:
+    if user_secondary and user_secondary.strip():
+        return "Secondary"
+    if len(palette) >= 2:
+        return _clean_label(palette[1])
+    return "Secondary"
 
 
 # ── Font extraction helper ────────────────────────────────────────
@@ -591,6 +620,7 @@ class LogoSplitPage(Flowable):
         show_dark_variant: bool = False,
         show_light_variant: bool = False,
         show_sizes: bool = False,
+        show_favicon_grid: bool = False,
         theme: BrandTheme | None = None,
         page_height: float = 200 * mm,
     ):
@@ -605,9 +635,10 @@ class LogoSplitPage(Flowable):
         self.show_dark_variant = show_dark_variant
         self.show_light_variant = show_light_variant
         self.show_sizes = show_sizes
+        self.show_favicon_grid = show_favicon_grid
         self._theme = theme
         self.width = CONTENT_W
-        self.height = page_height
+        self.height = min(page_height, _FRAME_INNER_H)
 
     def draw(self):
         c = self.canv
@@ -635,7 +666,7 @@ class LogoSplitPage(Flowable):
 
         y -= 10 * mm
         c.setFillColor(MID_TEXT)
-        c.setFont("Helvetica", 9.5)
+        c.setFont("Helvetica", 10.5)
         for line in self.body_lines:
             for wrapped in textwrap.wrap(line, width=38):
                 if y < 4 * mm:
@@ -678,6 +709,37 @@ class LogoSplitPage(Flowable):
                     c, right_x, y_pos, right_w, card_h * 0.25,
                     "#FFFFFF", scale_override=scale_factor,
                 )
+        elif self.show_favicon_grid:
+            # 2×2 app-icon / favicon suite (Scratchie-style): same mark on brand-derived backgrounds
+            gap = 3 * mm
+            cell_w = (right_w - gap) / 2
+            cell_h = (card_h - gap) / 2
+            cell_bgs = [
+                "#1A1A1A",
+                primary_hex,
+                accent_hex,
+                _lighten_hex(primary_hex, 0.86),
+            ]
+            fav_labels = ["Boost", "Rewards", "Freeze", "Prize"]
+            for i in range(4):
+                col = i % 2
+                row = i // 2
+                y_bottom = card_h - (row + 1) * cell_h - row * gap
+                x_cell = right_x + col * (cell_w + gap)
+                bg = cell_bgs[i]
+                c.setFillColor(colors.HexColor(bg))
+                c.roundRect(x_cell, y_bottom, cell_w, cell_h, 4 * mm, fill=1, stroke=0)
+                tc = _text_on(bg)
+                logo_h = cell_h * 0.72
+                self._draw_logo_in_rect(
+                    c, x_cell, y_bottom + cell_h * 0.22, cell_w, logo_h,
+                    tc, scale_override=0.5,
+                )
+                c.setFillColor(colors.HexColor(tc))
+                c.setFont("Helvetica-Bold", 8.5)
+                lab = fav_labels[i]
+                tw = c.stringWidth(lab, "Helvetica-Bold", 8.5)
+                c.drawString(x_cell + (cell_w - tw) / 2, y_bottom + 2.2 * mm, lab)
         else:
             # Single card with brand primary bg
             c.setFillColor(colors.HexColor(self.card_bg))
@@ -799,22 +861,22 @@ def _build_styles(theme: BrandTheme) -> dict:
         ),
         "value": ParagraphStyle(
             "value", parent=base["Normal"],
-            fontSize=11, leading=17, textColor=DARK_TEXT,
+            fontSize=12.5, leading=19, textColor=DARK_TEXT,
             fontName="Helvetica", spaceAfter=4 * mm,
         ),
         "body": ParagraphStyle(
             "body", parent=base["BodyText"],
-            fontSize=11, leading=18, textColor=DARK_TEXT,
+            fontSize=12.5, leading=20, textColor=DARK_TEXT,
             fontName="Helvetica", spaceAfter=3 * mm, alignment=TA_JUSTIFY,
         ),
         "body_light": ParagraphStyle(
             "body_light", parent=base["BodyText"],
-            fontSize=10, leading=16, textColor=MID_TEXT,
+            fontSize=11.5, leading=18, textColor=MID_TEXT,
             fontName="Helvetica", spaceAfter=2 * mm,
         ),
         "bullet": ParagraphStyle(
             "bullet", parent=base["BodyText"],
-            fontSize=11, leading=18, textColor=DARK_TEXT,
+            fontSize=12.5, leading=20, textColor=DARK_TEXT,
             fontName="Helvetica", leftIndent=12 * mm,
             bulletIndent=5 * mm, spaceAfter=2 * mm,
         ),
@@ -987,6 +1049,7 @@ def generate_brand_guideline_pdf(
     brief = data.get("brand_brief", {})
     strategy = data.get("brand_strategy", {})
     design = data.get("design_system", {})
+    logo_path = data.get("logo_path", "")
 
     # ── Derive brand theme from palette (with optional user overrides) ──
     palette = design.get("color_palette", [])
@@ -1041,9 +1104,16 @@ def generate_brand_guideline_pdf(
                            alignment=TA_LEFT),
         ))
 
-    # ── Right column: on WHITE background → dark text ──
+    # ── Right column: on WHITE background → dark text (logo first when uploaded)
     right_content = []
-    right_content.append(Spacer(1, 48 * mm))
+    if logo_path and Path(logo_path).exists():
+        _cov_logo = Image(logo_path, width=52 * mm)
+        _cov_logo.hAlign = "LEFT"
+        right_content.append(_cov_logo)
+        right_content.append(Spacer(1, 10 * mm))
+        right_content.append(Spacer(1, 26 * mm))
+    else:
+        right_content.append(Spacer(1, 48 * mm))
 
     # Tag line — uses contrast-safe primary
     right_content.append(Paragraph(
@@ -1090,8 +1160,8 @@ def generate_brand_guideline_pdf(
         ))
         right_content.append(Paragraph(
             val,
-            ParagraphStyle(f"ci_v_{lbl}", fontName="Helvetica", fontSize=10,
-                           leading=15, textColor=colors.HexColor("#374151"),
+            ParagraphStyle(f"ci_v_{lbl}", fontName="Helvetica", fontSize=11.5,
+                           leading=17, textColor=colors.HexColor("#374151"),
                            spaceAfter=3 * mm),
         ))
         right_content.append(HRule())
@@ -1327,10 +1397,17 @@ def generate_brand_guideline_pdf(
     story.append(PageBreak())
 
     # ══════════════════════════════════════════════════════════
-    # 5. COLOR PALETTE — Primary page (split layout like reference)
+    # 5. COLOR PALETTE — Scratchie-style split (no SectionBanner here:
+    #    banner + spacer + full-height flowable exceeded one page and left a blank sheet.)
     # ══════════════════════════════════════════════════════════
-    story.append(SectionBanner("Color Palette", "03", theme=theme))
-    story.append(Spacer(1, 10 * mm))
+    story.append(Paragraph(
+        '<font size="9" color="#9CA3AF">SECTION 03 — </font>'
+        '<font size="10"><b>COLOR PALETTE</b></font>',
+        ParagraphStyle(
+            "cp_sec_lbl", fontName="Helvetica-Bold", fontSize=10, leading=14,
+            textColor=DARK_TEXT, spaceAfter=2 * mm,
+        ),
+    ))
 
     # Identify primary, secondary, accent from palette
     palette_hex_list = _extract_palette_hex(palette)
@@ -1338,6 +1415,13 @@ def generate_brand_guideline_pdf(
     accent_hex = theme.accent_hex
     # Accent = 3rd colour in palette, or derive from primary
     accent_color_hex = palette_hex_list[2] if len(palette_hex_list) >= 3 else _lighten_hex(primary_hex, 0.4)
+
+    def _palette_entry_hex(i: int, fallback: str) -> str:
+        if len(palette) > i:
+            h = _extract_hex(palette[i])
+            if h:
+                return h
+        return fallback
 
     # ── 5a. Colour — Primary (canvas-drawn split layout) ──
     class ColorSplitPage(Flowable):
@@ -1357,14 +1441,14 @@ def generate_brand_guideline_pdf(
             self.c2_hex = c2_hex
             self._theme = theme_ref
             self.width = CONTENT_W
-            self.height = 190 * mm  # fixed height for the flowable
+            self.height = min(190 * mm, _FRAME_INNER_H)
 
         def draw(self):
             c = self.canv
             c.saveState()
 
             ph_hex = self._theme.primary_hex if self._theme else "#6C5CE7"
-            left_w = self.width * 0.28
+            left_w = self.width * 0.24
             right_x = left_w + self.width * 0.04
             right_w = self.width - right_x
 
@@ -1379,7 +1463,7 @@ def generate_brand_guideline_pdf(
             c.drawString(0, y, self.subtitle)
             y -= 10 * mm
             c.setFillColor(MID_TEXT)
-            c.setFont("Helvetica", 9)
+            c.setFont("Helvetica", 10.5)
             for line in self.body_lines:
                 for wrapped in textwrap.wrap(line, width=36):
                     c.drawString(0, y, wrapped)
@@ -1444,7 +1528,7 @@ def generate_brand_guideline_pdf(
             info_x_start = x + w - reserved_right  # Start info 28mm from right edge
             c.setFont("Helvetica", 7)
             info_lines = [
-                f"RGB: {r}.{g}.{b}",
+                f"RGB: {r}, {g}, {b}",
                 chex.upper(),
                 f"CMYK {_hex_to_cmyk(chex)}",
             ]
@@ -1465,7 +1549,7 @@ def generate_brand_guideline_pdf(
             txt_c50 = _text_on(tint50)
             c.setFillColor(colors.HexColor(txt_c50))
             c.setFont("Helvetica", 7)
-            info50 = [f"RGB: {r2}.{g2}.{b2}", tint50.upper(), f"CMYK: {_hex_to_cmyk(tint50)}"]
+            info50 = [f"RGB: {r2}, {g2}, {b2}", tint50.upper(), f"CMYK: {_hex_to_cmyk(tint50)}"]
             iy = y50 + h50 - 5 * mm
             for il in info50:
                 tw = c.stringWidth(il, "Helvetica", 7)
@@ -1481,18 +1565,129 @@ def generate_brand_guideline_pdf(
             r3, g3, b3 = _hex_to_rgb_tuple(tint10)
             c.setFillColor(MID_TEXT)
             c.setFont("Helvetica", 7)
-            info10 = [f"RGB: {r3}.{g3}.{b3}", tint10.upper(), f"CMYK: {_hex_to_cmyk(tint10)}"]
+            info10 = [f"RGB: {r3}, {g3}, {b3}", tint10.upper(), f"CMYK: {_hex_to_cmyk(tint10)}"]
             iy = y10 + h10 - 5 * mm
             for il in info10:
                 tw = c.stringWidth(il, "Helvetica", 7)
                 c.drawString(x + w - tw - 4 * mm, iy, il)
                 iy -= 3.5 * mm
 
-    # Get colour names from palette
-    primary_name = _clean_label(palette[0]) if palette else "Primary"
-    secondary_name = _clean_label(palette[1]) if len(palette) >= 2 else "Secondary"
+    class ColorSecondaryScratchie(Flowable):
+        """Scratchie-style secondary page: sidebar + full-width white + 3 rows (main + 2 tints each)."""
 
-    # ── Primary colour page (separate page) ──
+        def __init__(
+            self,
+            title: str,
+            subtitle: str,
+            body_lines: list[str],
+            theme_ref: BrandTheme,
+            row_bases: list[tuple[str, str]],
+        ):
+            super().__init__()
+            self.title = title
+            self.subtitle = subtitle
+            self.body_lines = body_lines
+            self._theme = theme_ref
+            self.row_bases = row_bases[:3]
+            self.width = CONTENT_W
+            self.height = min(190 * mm, _FRAME_INNER_H)
+
+        def _draw_h_row(self, c, x, y, w, h, cname: str, chex: str) -> None:
+            gap = 2 * mm
+            inner = w - 2 * gap
+            w0 = inner * 0.5
+            w1 = inner * 0.25
+            w2 = inner * 0.25
+            x0 = x + gap
+            x1 = x0 + w0 + gap
+            x2 = x1 + w1 + gap
+            radius = 3 * mm
+            h50 = _lighten_hex(chex, 0.5)
+            h85 = _lighten_hex(chex, 0.85)
+            cells = [(x0, w0, chex, True), (x1, w1, h50, False), (x2, w2, h85, False)]
+
+            for xa, wa, hx, show_name in cells:
+                c.setFillColor(colors.HexColor(hx))
+                c.roundRect(xa, y, wa, h, radius, fill=1, stroke=0)
+                r, g, b = _hex_to_rgb_tuple(hx)
+                tc = _text_on(hx)
+                c.setFillColor(colors.HexColor(tc))
+                if show_name:
+                    fs = min(16, max(10, int(wa / max(len(cname), 4) * 2.0)))
+                    c.setFont("Helvetica-Bold", fs)
+                    c.drawString(xa + 3 * mm, y + h / 2 - 2 * mm, cname.upper()[:22])
+                c.setFont("Helvetica", 6.5)
+                lines = [f"RGB: {r}, {g}, {b}", hx.upper(), f"CMYK {_hex_to_cmyk(hx)}"]
+                iy = y + h - 4 * mm
+                for il in lines:
+                    tw = c.stringWidth(il, "Helvetica", 6.5)
+                    c.drawString(xa + wa - tw - 3 * mm, iy, il)
+                    iy -= 2.8 * mm
+
+        def draw(self) -> None:
+            c = self.canv
+            c.saveState()
+            ph_hex = self._theme.primary_hex if self._theme else "#6C5CE7"
+            left_w = self.width * 0.24
+            right_x = left_w + self.width * 0.04
+            right_w = self.width - right_x
+            total_h = self.height - 4 * mm
+            gap = 2 * mm
+            radius = 3 * mm
+
+            y = self.height - 4 * mm
+            c.setFillColor(DARK_TEXT)
+            c.setFont("Helvetica-Bold", 18)
+            c.drawString(0, y, self.title)
+            y -= 7 * mm
+            c.setFillColor(colors.HexColor(ph_hex))
+            c.setFont("Helvetica-Bold", 15)
+            c.drawString(0, y, self.subtitle)
+            y -= 10 * mm
+            c.setFillColor(MID_TEXT)
+            c.setFont("Helvetica", 10.5)
+            for line in self.body_lines:
+                for wrapped in textwrap.wrap(line, width=36):
+                    c.drawString(0, y, wrapped)
+                    y -= 4 * mm
+                y -= 2 * mm
+
+            h0 = total_h * 0.15
+            y0 = total_h - h0
+            c.setFillColor(WHITE)
+            c.setStrokeColor(DIVIDER)
+            c.setLineWidth(0.4)
+            c.roundRect(right_x, y0, right_w, h0, radius, fill=1, stroke=1)
+            c.setFillColor(DARK_TEXT)
+            c.setFont("Helvetica-Bold", 16)
+            c.drawString(right_x + 5 * mm, y0 + h0 / 2 - 2 * mm, "WHITE")
+            c.setFont("Helvetica", 7)
+            info_x = right_x + right_w - 28 * mm
+            cy = y0 + h0 - 5 * mm
+            for il in ["RGB: 255, 255, 255", "#FFFFFF", f"CMYK {_hex_to_cmyk('#FFFFFF')}"]:
+                tw = c.stringWidth(il, "Helvetica", 7)
+                c.drawString(info_x + (28 * mm - tw - 2 * mm), cy, il)
+                cy -= 3.2 * mm
+
+            h_rem = total_h - h0 - gap
+            h_row = (h_rem - 2 * gap) / 3.0
+            yb = y0 - gap
+            for name, hx in self.row_bases:
+                yb -= h_row
+                self._draw_h_row(c, right_x, yb, right_w, h_row, name, hx)
+                yb -= gap
+
+            c.restoreState()
+
+    # Get colour names — user-picked colours use neutral labels so AI names (e.g. "Ocean Green") don't clash with hex
+    primary_name = _primary_label_for_pdf(palette, user_primary)
+    secondary_name = _secondary_label_for_pdf(palette, user_secondary)
+    ph0 = _palette_entry_hex(0, primary_hex)
+    ph1 = _palette_entry_hex(1, accent_hex)
+    ph2 = _palette_entry_hex(2, accent_color_hex)
+    _show_primary_pair = len(palette) >= 2 or (ph0.upper() != ph1.upper())
+
+    # ── Primary colour page (two columns — Scratchie reference) ──
     story.append(ColorSplitPage(
         "Colour", "Primary",
         [
@@ -1501,104 +1696,111 @@ def generate_brand_guideline_pdf(
             "Please follow all specifications and ensure it is "
             "applied clearly and consistently across every use.",
         ],
-        primary_name, primary_hex,
-        "", "",  # No second color - single color page
+        primary_name,
+        ph0,
+        secondary_name if _show_primary_pair else "",
+        ph1 if _show_primary_pair else "",
         theme,
     ))
     story.append(PageBreak())
 
-    # ── Secondary colour page (separate page) ──
-    story.append(ColorSplitPage(
+    # ── Secondary colour page — white row + three horizontal tint rows (Scratchie reference) ──
+    sec_rows = [
+        (secondary_name, ph1),
+        (
+            _clean_label(palette[2]) if len(palette) >= 3 else "Accent",
+            ph2 if len(palette) >= 3 else accent_hex,
+        ),
+        ("Neutral", "#1A1A2E"),
+    ]
+    story.append(ColorSecondaryScratchie(
         "Colour", "Secondary",
         [
-            "Our secondary colour complements the primary, providing "
-            "visual hierarchy and supporting our brand identity.",
-            "Use this colour for accents, highlights, and secondary "
-            "interactive elements throughout the design system.",
+            "Our secondary palette adds flexibility: neutrals, accents, and supporting hues.",
+            "Use these colours to build hierarchy, contrast, and clarity across print and digital.",
         ],
-        secondary_name, accent_hex,
-        "", "",  # No second color - single color page
         theme,
+        sec_rows,
     ))
     story.append(PageBreak())
+
+    def _build_variant_strip_v2(title: str, base_hex: str, base_name: str,
+                                 variants: list[tuple[str, str]]):
+        """Build a variant strip with HEX + CMYK for each swatch."""
+        elements: list = []
+        elements.append(Paragraph(
+            f'{title} — <font color="{_ensure_dark(base_hex)}"><b>{base_name}</b></font>',
+            styles["sub_heading"],
+        ))
+        elements.append(AccentLine(width=30 * mm, color=colors.HexColor(base_hex), thickness=1.5))
+        elements.append(Spacer(1, 4 * mm))
+
+        col_count = len(variants)
+        swatch_col_w = CONTENT_W / col_count
+
+        colour_cells = []
+        for _label, vhex in variants:
+            colour_cells.append(
+                MiniSwatch(vhex, w=swatch_col_w - 2 * mm, h=14 * mm)
+            )
+
+        label_cells = []
+        for label, _vhex in variants:
+            is_base = label == "500"
+            label_cells.append(Paragraph(
+                f'<b>{label}</b>' if is_base else label,
+                ParagraphStyle(f"v2_lbl_{label}", fontName="Helvetica-Bold" if is_base else "Helvetica",
+                               fontSize=7, leading=9,
+                               textColor=colors.HexColor(_ensure_dark(base_hex)) if is_base else MID_TEXT,
+                               alignment=TA_CENTER),
+            ))
+
+        hex_cells = []
+        for _label, vhex in variants:
+            safe_hex = _ensure_dark(vhex)
+            hex_cells.append(Paragraph(
+                f'<font color="{safe_hex}"><b>{vhex.upper()}</b></font>',
+                ParagraphStyle(f"v2_hex_{_label}", fontName="Helvetica-Bold", fontSize=6,
+                               leading=8, alignment=TA_CENTER),
+            ))
+
+        cmyk_cells = []
+        for _label, vhex in variants:
+            cmyk_cells.append(Paragraph(
+                _hex_to_cmyk(vhex),
+                ParagraphStyle(f"v2_cmyk_{_label}", fontName="Helvetica", fontSize=5.5,
+                               leading=7, textColor=LIGHT_TEXT, alignment=TA_CENTER),
+            ))
+
+        strip_table = Table(
+            [colour_cells, label_cells, hex_cells, cmyk_cells],
+            colWidths=[swatch_col_w] * col_count,
+        )
+        strip_cmds = [
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+            ("ALIGN", (0, 0), (-1, -1), "CENTER"),
+            ("TOPPADDING", (0, 0), (-1, 0), 0),
+            ("BOTTOMPADDING", (0, 0), (-1, 0), 1 * mm),
+            ("TOPPADDING", (0, 1), (-1, 1), 2 * mm),
+            ("BOTTOMPADDING", (0, 1), (-1, 1), 0),
+            ("TOPPADDING", (0, 2), (-1, 2), 1),
+            ("BOTTOMPADDING", (0, 2), (-1, 2), 0),
+            ("TOPPADDING", (0, 3), (-1, 3), 0),
+            ("BOTTOMPADDING", (0, 3), (-1, 3), 0),
+            ("LEFTPADDING", (0, 0), (-1, -1), 1 * mm),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 1 * mm),
+        ]
+        base_idx = 5
+        strip_cmds.append(("BACKGROUND", (base_idx, 1), (base_idx, 3), VERY_LIGHT))
+        strip_table.setStyle(TableStyle(strip_cmds))
+        elements.append(strip_table)
+        elements.append(Spacer(1, 8 * mm))
+        return KeepTogether(elements)
 
     if palette:
         # ── 5b. 9 Variants for Primary ──
         primary_variants = _generate_9_variants(primary_hex)
         secondary_variants = _generate_9_variants(accent_hex)
-
-        def _build_variant_strip_v2(title: str, base_hex: str, base_name: str,
-                                     variants: list[tuple[str, str]]):
-            """Build a variant strip with HEX + CMYK for each swatch."""
-            elements: list = []
-            elements.append(Paragraph(
-                f'{title} — <font color="{_ensure_dark(base_hex)}"><b>{base_name}</b></font>',
-                styles["sub_heading"],
-            ))
-            elements.append(AccentLine(width=30 * mm, color=colors.HexColor(base_hex), thickness=1.5))
-            elements.append(Spacer(1, 4 * mm))
-
-            col_count = len(variants)
-            swatch_col_w = CONTENT_W / col_count
-
-            colour_cells = []
-            for _label, vhex in variants:
-                colour_cells.append(
-                    MiniSwatch(vhex, w=swatch_col_w - 2 * mm, h=14 * mm)
-                )
-
-            label_cells = []
-            for label, _vhex in variants:
-                is_base = label == "500"
-                label_cells.append(Paragraph(
-                    f'<b>{label}</b>' if is_base else label,
-                    ParagraphStyle(f"v2_lbl_{label}", fontName="Helvetica-Bold" if is_base else "Helvetica",
-                                   fontSize=7, leading=9,
-                                   textColor=colors.HexColor(_ensure_dark(base_hex)) if is_base else MID_TEXT,
-                                   alignment=TA_CENTER),
-                ))
-
-            hex_cells = []
-            for _label, vhex in variants:
-                safe_hex = _ensure_dark(vhex)
-                hex_cells.append(Paragraph(
-                    f'<font color="{safe_hex}"><b>{vhex.upper()}</b></font>',
-                    ParagraphStyle(f"v2_hex_{_label}", fontName="Helvetica-Bold", fontSize=6,
-                                   leading=8, alignment=TA_CENTER),
-                ))
-
-            cmyk_cells = []
-            for _label, vhex in variants:
-                cmyk_cells.append(Paragraph(
-                    _hex_to_cmyk(vhex),
-                    ParagraphStyle(f"v2_cmyk_{_label}", fontName="Helvetica", fontSize=5.5,
-                                   leading=7, textColor=LIGHT_TEXT, alignment=TA_CENTER),
-                ))
-
-            strip_table = Table(
-                [colour_cells, label_cells, hex_cells, cmyk_cells],
-                colWidths=[swatch_col_w] * col_count,
-            )
-            strip_cmds = [
-                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-                ("ALIGN", (0, 0), (-1, -1), "CENTER"),
-                ("TOPPADDING", (0, 0), (-1, 0), 0),
-                ("BOTTOMPADDING", (0, 0), (-1, 0), 1 * mm),
-                ("TOPPADDING", (0, 1), (-1, 1), 2 * mm),
-                ("BOTTOMPADDING", (0, 1), (-1, 1), 0),
-                ("TOPPADDING", (0, 2), (-1, 2), 1),
-                ("BOTTOMPADDING", (0, 2), (-1, 2), 0),
-                ("TOPPADDING", (0, 3), (-1, 3), 0),
-                ("BOTTOMPADDING", (0, 3), (-1, 3), 0),
-                ("LEFTPADDING", (0, 0), (-1, -1), 1 * mm),
-                ("RIGHTPADDING", (0, 0), (-1, -1), 1 * mm),
-            ]
-            base_idx = 5
-            strip_cmds.append(("BACKGROUND", (base_idx, 1), (base_idx, 3), VERY_LIGHT))
-            strip_table.setStyle(TableStyle(strip_cmds))
-            elements.append(strip_table)
-            elements.append(Spacer(1, 8 * mm))
-            return KeepTogether(elements)
 
         story.append(_build_variant_strip_v2("PRIMARY COLOR VARIANTS", primary_hex, primary_name, primary_variants))
         story.append(_build_variant_strip_v2("SECONDARY COLOR VARIANTS", accent_hex, secondary_name, secondary_variants))
@@ -1672,13 +1874,25 @@ def generate_brand_guideline_pdf(
         spec_table.setStyle(TableStyle(spec_cmds))
         story.append(spec_table)
 
+    else:
+        pv = _generate_9_variants(primary_hex)
+        av = _generate_9_variants(accent_hex)
+        story.append(_build_variant_strip_v2("PRIMARY COLOR VARIANTS", primary_hex, "Primary", pv))
+        story.append(_build_variant_strip_v2("ACCENT COLOR VARIANTS", accent_hex, "Accent", av))
+
     story.append(PageBreak())
 
     # ══════════════════════════════════════════════════════════
     # 6. TYPOGRAPHY — Split-page showcase layout (like reference)
     # ══════════════════════════════════════════════════════════
-    story.append(SectionBanner("Typography", "04", theme=theme))
-    story.append(Spacer(1, 10 * mm))
+    story.append(Paragraph(
+        '<font size="9" color="#9CA3AF">SECTION 04 — </font>'
+        '<font size="10"><b>TYPOGRAPHY</b></font>',
+        ParagraphStyle(
+            "tp_sec_lbl", fontName="Helvetica-Bold", fontSize=10, leading=14,
+            textColor=DARK_TEXT, spaceAfter=2 * mm,
+        ),
+    ))
 
     typography = design.get("typography", "—")
 
@@ -1749,7 +1963,7 @@ def generate_brand_guideline_pdf(
             "Our typefaces work together in harmony to convey different messages, "
             "each bringing a unique voice to our visual identity. The hierarchy ensures clarity, "
             "consistency, and the right tone for every application.",
-            ParagraphStyle("th_body", fontName="Helvetica", fontSize=9.5, leading=14, textColor=MID_TEXT),
+            ParagraphStyle("th_body", fontName="Helvetica", fontSize=11, leading=16, textColor=MID_TEXT),
         ),
         Spacer(1, 4 * mm),
         Paragraph(
@@ -1757,7 +1971,7 @@ def generate_brand_guideline_pdf(
             "bringing balance and clarity to large bodies of copy. Available in several weights, "
             "it offers flexibility to adapt seamlessly across different applications — "
             "ensuring readability and consistency.",
-            ParagraphStyle("th_body2", fontName="Helvetica", fontSize=9.5, leading=14, textColor=MID_TEXT),
+            ParagraphStyle("th_body2", fontName="Helvetica", fontSize=11, leading=16, textColor=MID_TEXT),
         ),
     ]
 
@@ -1936,11 +2150,16 @@ def generate_brand_guideline_pdf(
     # ══════════════════════════════════════════════════════════
     # 8. LOGO & VISUAL IDENTITY  (4 subsections)
     # ══════════════════════════════════════════════════════════
-    logo_path = data.get("logo_path", "")
     logo_concept = design.get("logo_concept", "—")
 
-    story.append(SectionBanner("Brand Logo", "06", theme=theme))
-    story.append(Spacer(1, 10 * mm))
+    story.append(Paragraph(
+        '<font size="9" color="#9CA3AF">SECTION 06 — </font>'
+        '<font size="10"><b>BRAND LOGO</b></font>',
+        ParagraphStyle(
+            "bl_sec_lbl", fontName="Helvetica-Bold", fontSize=10, leading=14,
+            textColor=DARK_TEXT, spaceAfter=2 * mm,
+        ),
+    ))
 
     # ── 8a. Brand Logo — Wordmark ──
     story.append(LogoSplitPage(
@@ -1981,18 +2200,18 @@ def generate_brand_guideline_pdf(
 
     story.append(PageBreak())
 
-    # ── 8c. Brand Logo — Symbol ──
+    # ── 8c. Brand Logo — Symbol / favicon suite (Scratchie-style 2×2 grid) ──
     story.append(LogoSplitPage(
         title="Brand logo",
         subtitle="Symbol",
         body_lines=[
-            "Our logo icon is the visual short-hand for the brand. "
-            "It is designed to work on its own or alongside our wordmark as a supporting element.",
-            "Iconic in nature, its playful and celebratory form captures the spirit of the "
-            "brand and reflects our positive, feel-good character.",
+            "Our symbol works as a favicon, app icon, and compact mark across digital touchpoints.",
+            "Use the same approved asset in each context. The grid shows typical placements on "
+            "dark, primary, accent, and light brand backgrounds — keep clear space around the mark.",
         ],
         brand_name=brand_name[:2] if len(brand_name) >= 2 else brand_name,
         logo_path=logo_path,
+        show_favicon_grid=True,
         card_bg="#1A1A1A",
         card_text=theme.primary_hex,
         theme=theme,

@@ -7,8 +7,9 @@ import re
 from typing import Any
 
 from agno.agent import Agent
-from agno.models.openai import OpenAIResponses
 from pydantic import BaseModel, Field
+
+from agents.openai_config import openai_model
 
 
 class BrandStrategyResult(BaseModel):
@@ -73,7 +74,7 @@ def create_brand_strategy_agent(model_id: str) -> Agent:
 
     return Agent(
         name="Brand Strategy",
-        model=OpenAIResponses(id=model_id),
+        model=openai_model(model_id),
         instructions=instructions,
         output_schema=BrandStrategyResult,
     )

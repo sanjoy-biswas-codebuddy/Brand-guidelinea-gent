@@ -1,8 +1,6 @@
-from agents.requirement_analyzer import analyze_brand
 import os
-from dotenv import load_dotenv
 
-load_dotenv()
+from agents.requirement_analyzer import analyze_brand
 
 def test_discovery():
     model_id = os.getenv("OPENAI_MODEL", "gpt-4o-mini")

@@ -2,8 +2,10 @@ agno
 openai
 reportlab
 fastapi
-uvicorn
+uvicorn[standard]
 python-dotenv
 python-multipart
 pypdf
 python-docx
+pdfplumber
+playwright

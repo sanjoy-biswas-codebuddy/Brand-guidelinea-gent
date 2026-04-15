@@ -7,15 +7,13 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from dotenv import load_dotenv
+from agents.openai_config import ensure_openai_configured
 
 from agents.brand_strategy import build_brand_strategy
 from agents.competitor_research import research_competitors
 from agents.design_system import build_design_system
 from agents.requirement_analyzer import analyze_brand
 from tools.pdf_generator import generate_brand_guideline_pdf
-
-load_dotenv()
 
 DEFAULT_MODEL = os.getenv("OPENAI_MODEL", "gpt-4.1-mini")
 
@@ -36,14 +34,6 @@ class BrandInput:
     heading_font: str = ""
     body_font: str = ""
     logo_path: str = ""
-
-
-# ── Guards ───────────────────────────────────────────────────────
-def ensure_openai_configuration() -> None:
-    if not os.getenv("OPENAI_API_KEY"):
-        raise EnvironmentError(
-            "OPENAI_API_KEY is not set. Add it to your environment or .env file."
-        )
 
 
 # ── Human-readable text (for the chat UI preview) ───────────────
@@ -111,7 +101,7 @@ def format_brand_guideline_text(
 # ── Pipeline ─────────────────────────────────────────────────────
 def generate_brand_guideline(request: BrandInput) -> dict[str, str | dict]:
     """Run the full multi-agent pipeline and generate the PDF."""
-    ensure_openai_configuration()
+    ensure_openai_configured()
 
     comp_names = ", ".join(request.competitors) if request.competitors else "N/A"
     brand_context = (
